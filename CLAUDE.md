@@ -87,8 +87,9 @@ vendor/tiberius           tiberius 0.13 with DBlazar patches (see vendor/README.
   `WGPU_DX12_COMPILER`, `WGPU_POWER_PREF` override. `egui_glow` has no 0.37 release.
 - **Linux** — most libraries are `dlopen`ed (X11, Wayland, xkbcommon, EGL, Vulkan), so a missing one
   fails at start, not at link time: the `.deb`'s `Depends` in `package.sh` is written by hand.
-  OpenSSL is linked dynamically on purpose (the distribution patches it and knows where its CA
-  certificates are). `winit` is a direct dependency only for `wayland-csd-adwaita`: without it
+  Release files have OpenSSL built in (`--features vendored-openssl`): distributions disagree on
+  its version (Fedora 45 has no `libssl.so.3`). So an OpenSSL security fix needs a DBlazar release;
+  CA certificates still come from the system (openssl-probe). `winit` is a direct dependency only for `wayland-csd-adwaita`: without it
   a window on GNOME/Wayland has no title bar. Keep `zbus-secret-service-keyring-store` on 1.x
   while accesskit uses zbus 5. `SecretStore::saved_in` is None when there is no keyring, and
   the UI then says so instead of offering to save.

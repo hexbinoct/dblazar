@@ -33,7 +33,7 @@ install -Dm644 $icon "$deb/usr/share/icons/hicolor/256x256/apps/dblazar.png"
 install -Dm644 LICENSE "$deb/usr/share/doc/dblazar/copyright"
 glibc="$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1 | cut -d_ -f2)"
 mkdir "$deb/DEBIAN"
-# Only libc, libgcc and OpenSSL are linked; the windowing and graphics libraries are loaded at
+# Only libc and libgcc are linked (OpenSSL is built in); the windowing and graphics libraries are loaded at
 # run time, so nothing but this list would tell apt about them.
 cat > "$deb/DEBIAN/control" <<EOF
 Package: dblazar
@@ -44,7 +44,7 @@ Homepage: https://github.com/hexbinoct/dblazar
 Section: database
 Priority: optional
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
-Depends: libc6 (>= $glibc), libgcc-s1, libssl3t64 | libssl3, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libegl1, libvulkan1
+Depends: libc6 (>= $glibc), libgcc-s1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libegl1, libvulkan1
 Recommends: mesa-vulkan-drivers, xdg-desktop-portal, gnome-keyring | kwalletd6 | libkf5wallet-bin | keepassxc
 Description: fast desktop SQL IDE for SQL Server, PostgreSQL and SQLite
  Query tabs with their own sessions, scope-aware autocomplete and a result

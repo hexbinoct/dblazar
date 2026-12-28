@@ -7,7 +7,13 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Build OpenSSL into the binary (Linux; no effect on Windows). For the release files: the
+# distributions disagree on its version (Fedora 45 has no libssl.so.3).
+vendored-openssl = ["dep:native-tls", "native-tls/vendored"]
+
 [dependencies]
+native-tls = { workspace = true, optional = true }
 dblazar-db = { workspace = true }
 dblazar-ui = { workspace = true }
 egui = { workspace = true }

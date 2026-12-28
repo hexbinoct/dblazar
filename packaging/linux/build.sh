@@ -6,11 +6,11 @@ set -eu
 label="${1:?usage: build.sh <label>}"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -qy --no-install-recommends build-essential ca-certificates curl libssl-dev pkg-config
+apt-get install -qy --no-install-recommends build-essential ca-certificates curl perl
 # The toolchain comes from rust-toolchain.toml.
 curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
 . "$HOME/.cargo/env"
 # Its own target folder: objects from the host's newer glibc must not be mixed in.
 export CARGO_TARGET_DIR="$PWD/target/linux-release"
-cargo build --release --locked -p dblazar
+cargo build --release --locked -p dblazar --features vendored-openssl
 packaging/linux/package.sh "$label" "$CARGO_TARGET_DIR/release/dblazar"

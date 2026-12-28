@@ -11,7 +11,8 @@ env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1440x900x24" sh -euc '
     "$binary" &
     pid=$!
     for _ in $(seq 30); do
-        if xwininfo -root -tree | grep -q "\"DBlazar\""; then
+        # By window class: xwininfo cannot print the UTF-8 title in the C locale.
+        if xwininfo -root -tree | grep -q "\"dblazar\")"; then
             sleep 5
             kill -0 "$pid" # fails the test if it crashed after opening
             kill "$pid"

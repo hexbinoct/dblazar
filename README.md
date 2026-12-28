@@ -68,8 +68,7 @@ tar xf dblazar-<version>-linux-x64.tar.gz                     # any other distri
 cd dblazar-<version>-linux-x64 && ./install.sh                # menu entry + ~/.local/bin, no root
 ```
 
-or just run `./dblazar` from the unpacked folder. It needs OpenSSL 3, which these
-distributions ship.
+or just run `./dblazar` from the unpacked folder.
 
 - Settings live in `~/.config/dblazar/`. Saved passwords go to the desktop's keyring (GNOME
   Keyring, KWallet, KeePassXC); without one, DBlazar asks once per run.
