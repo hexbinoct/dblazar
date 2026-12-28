@@ -67,6 +67,15 @@ vendor/tiberius           tiberius 0.13 with DBlazar patches (see vendor/README.
   current Windows 11 Schannel refuses, so even "Login only" encryption fails with
   `SEC_E_ALGORITHM_MISMATCH` (-2146893007). Encryption "Off (old servers)" sends
   `ENCRYPT_NOT_SUP` (no TLS at all, password in the clear); the connect error suggests it.
+- **Backup / restore** (`backup.rs` in `db` and in `ui`; `mssql/`, `postgres/`, `sqlite/backup.rs`): a
+  `Job` has its own thread and connection, not a tab's session. Invariant: the existing database is
+  untouched until the restored one is complete. The servers restore under a temporary name, then
+  swap by renaming; SQLite copies in one transaction. Keep it that way: SQL Server's own `WITH
+  REPLACE` destroys the old database first. Gotchas: dropping a database whose restore was stopped
+  leaves its files on the server's disk (`delete_files`; `xp_delete_files` needs 2019+). A
+  `pg_dump` archive has no database-level privileges, settings or locale, so replacing carries
+  them over (`Traits`), privileges *before* the data. A newer `pg_restore` sets options an older
+  server refuses (`HARMLESS`). `after_restore` in the app reconnects the tabs that were thrown out.
 - **SQLite** runs whole scripts with `rusqlite::Batch` (SQLite's own parser, so trigger
   bodies work); Stop uses the interrupt handle. Needs rusqlite `column_decltype`.
 - **Grid** keeps its own `f64` row offset and scrollbars (egui ScrollArea is f32 and loses

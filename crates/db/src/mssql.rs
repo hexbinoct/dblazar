@@ -24,6 +24,8 @@ use crate::session::{
     CancelToken, ConnectTarget, Event, EventSink, Message, MessageKind, ProgressTicker, QueryOutcome, Request,
 };
 
+pub(crate) mod backup;
+
 type Conn = Client<Compat<TcpStream>>;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);

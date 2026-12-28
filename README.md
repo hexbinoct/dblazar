@@ -34,6 +34,9 @@ a million-row result smoothly.
 - **Stop** a running query (TDS attention for SQL Server, cancel request for PostgreSQL,
   interrupt for SQLite) — the
   session survives.
+- **Backup and restore** (Connection menu) — with progress and Stop, for all three databases.
+  A restore leaves the existing database alone until the new one is complete, so a damaged
+  file or a stopped restore costs nothing. See [below](#backup-and-restore).
 - **Files** — open/save `.sql` (UTF-8, UTF-8 BOM, UTF-16 as SSMS writes; CRLF kept),
   recent files, drag & drop, unsaved-changes prompt, tabs + unsaved text restored on start.
 - **Smooth caret** — arrows, Ctrl+arrows, Home/End and Shift-selections glide; typing never
@@ -77,6 +80,23 @@ or just run `./dblazar` from the unpacked folder.
 - Not on Linux: Windows (integrated) authentication, and, under Wayland, dropping files on
   the window (use Open, or the command line).
 
+## Backup and restore
+
+| | How | File |
+|---|---|---|
+| SQL Server | `BACKUP` / `RESTORE DATABASE`; copy-only, so scheduled backups are not disturbed; checked after writing | `.bak`, **on the server** |
+| PostgreSQL | `pg_dump` / `pg_restore`, which must be installed on your PC in the server's version or newer | `.dump` (custom format), on your PC |
+| SQLite | SQLite's online backup, also while the database is in use | a copy of the database, on your PC |
+
+- "Restore as" takes a new name (a copy beside the original) or an existing one, which must be
+  confirmed. Replacing disconnects everyone from the old database, and on SQL Server and
+  PostgreSQL needs disk space for both until the old one is dropped.
+- PostgreSQL's tools: `sudo apt install postgresql-client` on Debian and Ubuntu, the "Command Line
+  Tools" of the installer on Windows. DBlazar looks in the usual folders and the PATH; set
+  `DBLAZAR_PG_BIN` for another one. Roles are not part of a backup: untick "Owners and permissions"
+  to restore where they don't exist. Plain `.sql` dumps need `psql`.
+- Not included: SQL Server log and differential backups, Azure SQL Database (it makes its own).
+
 ## Build from source
 
 Needs [rustup](https://rustup.rs) (the toolchain pinned in `rust-toolchain.toml` installs
@@ -117,6 +137,9 @@ docker run -d --name dblazar-pg -e POSTGRES_PASSWORD=pw -p 127.0.0.1:55432:5432 
 set DBLAZAR_LIVE_PG=postgres://postgres:pw@localhost:55432/postgres
 cargo test -p dblazar-db --test pg_live -- --ignored
 cargo test -p dblazar-ui --lib app::tests::screenshots_postgres_live -- --ignored --nocapture   # read-only
+# backup and restore: throwaway servers only (it replaces and drops databases); setup in the file
+cargo test -p dblazar-db --test backup -- --ignored
+cargo test -p dblazar-ui --lib app::tests::screenshots_backup_live -- --ignored --nocapture
 ```
 
 See [CLAUDE.md](./CLAUDE.md) for the architecture and the gotchas.

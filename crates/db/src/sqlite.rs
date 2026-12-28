@@ -18,6 +18,8 @@ use crate::session::{
     CancelToken, ConnectTarget, Event, EventSink, Message, MessageKind, ProgressTicker, QueryOutcome, Request,
 };
 
+pub(crate) mod backup;
+
 pub(crate) fn open(path: &str, create: bool) -> Result<Connection, String> {
     let conn = if path.trim() == ":memory:" {
         Connection::open_in_memory()

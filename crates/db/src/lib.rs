@@ -1,6 +1,7 @@
 //! Database access for DBlazar: connection profiles (+ OS-stored passwords) and session
 //! workers for SQLite, SQL Server and PostgreSQL. No UI code lives here.
 
+pub mod backup;
 mod format;
 pub mod legacy;
 mod mssql;

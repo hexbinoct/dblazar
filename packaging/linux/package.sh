@@ -46,6 +46,7 @@ Priority: optional
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
 Depends: libc6 (>= $glibc), libgcc-s1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libegl1, libvulkan1
 Recommends: mesa-vulkan-drivers, xdg-desktop-portal, gnome-keyring | kwalletd6 | libkf5wallet-bin | keepassxc
+Suggests: postgresql-client
 Description: fast desktop SQL IDE for SQL Server, PostgreSQL and SQLite
  Query tabs with their own sessions, scope-aware autocomplete and a result
  grid that scrolls a million rows smoothly.

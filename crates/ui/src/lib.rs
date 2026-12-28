@@ -2,6 +2,7 @@
 //! connection manager and the application shell.
 
 pub mod app;
+pub mod backup;
 pub mod caret_anim;
 pub mod connections;
 pub mod edit_ops;

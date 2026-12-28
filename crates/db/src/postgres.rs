@@ -26,6 +26,7 @@ use crate::session::{
     CancelToken, ConnectTarget, Event, EventSink, Message, MessageKind, ProgressTicker, QueryOutcome, Request,
 };
 
+pub(crate) mod backup;
 mod conn;
 mod types;
 

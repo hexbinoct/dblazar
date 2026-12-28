@@ -24,7 +24,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 directories = "6"
 
 # databases
-rusqlite = { version = "0.41", features = ["bundled", "column_decltype"] }
+rusqlite = { version = "0.41", features = ["backup", "bundled", "column_decltype"] }
 tiberius = { version = "0.13", default-features = false, features = ["tds80", "winauth", "native-tls", "sql-browser-tokio", "chrono", "rust_decimal"] }
 tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
 tokio-util = { version = "0.7", features = ["compat"] }

@@ -310,6 +310,95 @@ fn closing_a_dirty_tab_asks_first() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Wait for the dialog's job; returns its message.
+fn wait_backup(h: &mut H<'_>) -> Result<String, String> {
+    let mut last = None;
+    wait(h, "the backup job", 60, |a| {
+        last = a.backup.as_ref().and_then(|b| b.result().cloned());
+        last.is_some()
+    });
+    last.unwrap_or(Err("no result".into()))
+}
+
+/// Pick an entry of the Connection menu.
+fn connection_menu(h: &mut H<'_>, item: &str) {
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Connection")
+        .click();
+    h.run_steps(3);
+    h.get_by_label(item).click();
+    h.run_steps(3);
+}
+
+fn type_into(h: &mut H<'_>, field: &str, text: &str) {
+    h.get_by_label(field).focus();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text(text.into()));
+    h.run_steps(2);
+}
+
+fn count_orders(h: &mut H<'_>) -> Option<String> {
+    app(h).tabs[0].results = None;
+    app(h).tabs[0].editor.text = "select count(*) from orders".into();
+    app(h).run(0, RunRequest::All);
+    wait(h, "count", 30, |a| a.tabs()[0].results.is_some());
+    let r = app(h).tabs[0].results.as_ref()?;
+    r.grids.first()?.set.cell(0, 0).map(str::to_string)
+}
+
+#[test]
+fn backup_and_restore_through_the_dialogs() {
+    let (dir, pid, _) = data_dir_with_sqlite("backup-ui");
+    let mut h = harness(&dir);
+    connect_and_load_sample(&mut h, pid);
+    let before = count_orders(&mut h);
+    let file = dir.join("copy.db");
+    let file = file.to_string_lossy();
+
+    connection_menu(&mut h, "Back up database…");
+    type_into(&mut h, "Backup file path", &file);
+    h.get_by_label("Back up").click();
+    let r = wait_backup(&mut h);
+    assert!(r.as_ref().is_ok_and(|m| m.contains("Backed up")), "{r:?}");
+    // The file exists now, so doing it again takes a tick first.
+    h.run_steps(3);
+    assert!(h.get_by_label("Back up").accesskit_node().is_disabled());
+    h.get_by_label("Overwrite the existing file").click();
+    h.run_steps(3);
+    assert!(!h.get_by_label("Back up").accesskit_node().is_disabled());
+    h.get_by_label("Close").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Backup file path").is_none(), "closed");
+
+    app(&mut h).tabs[0].editor.text = "delete from orders; drop table users".into();
+    app(&mut h).tabs[0].results = None;
+    app(&mut h).run(0, RunRequest::All);
+    wait(&mut h, "delete", 30, |a| a.tabs()[0].results.is_some());
+    assert_eq!(count_orders(&mut h).as_deref(), Some("0"));
+
+    connection_menu(&mut h, "Restore database…");
+    type_into(&mut h, "Backup file path", &file);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    // The profile's own file is the target, and it exists: no restore without the tick.
+    assert!(h.get_by_label("Replace").accesskit_node().is_disabled());
+    h.get_by_label_contains("Replace everything").click();
+    wait(&mut h, "what the file holds", 20, |a| {
+        a.backup.as_ref().is_some_and(|b| b.contents().is_some())
+    });
+    h.run_steps(2);
+    h.get_by_label("Replace").click();
+    let r = wait_backup(&mut h);
+    assert!(r.as_ref().is_ok_and(|m| m.starts_with("Restored")), "{r:?}");
+    assert_eq!(count_orders(&mut h), before, "the open tab sees the restored rows");
+    wait(&mut h, "the schema to come back", 20, |a| {
+        a.schemas
+            .values()
+            .any(|e| matches!(e, SchemaEntry::Ready(i) if i.lookup(None, "users").is_some()))
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // ------------------------------------------------------------------ screenshots
 
 fn shots_dir() -> PathBuf {
@@ -1086,4 +1175,112 @@ fn screenshots_postgres_live() {
     h.run_steps(3);
     save_shot(&mut h, "postgres-connection");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The backup dialogs against throwaway servers (see `crates/db/tests/backup.rs`): replaces a
+/// database a tab is connected to, which then works again.
+///
+///   set DBLAZAR_THROWAWAY_MSSQL=sa:password@127.0.0.1,51433
+///   set DBLAZAR_LIVE_PG=postgres://postgres:pw@localhost:55432/postgres
+///   cargo test -p dblazar-ui --lib app::tests::screenshots_backup_live -- --ignored --nocapture
+#[test]
+#[ignore = "needs throwaway servers; run with --ignored"]
+fn screenshots_backup_live() {
+    let ms = std::env::var("DBLAZAR_THROWAWAY_MSSQL").expect("set DBLAZAR_THROWAWAY_MSSQL");
+    let pg = std::env::var("DBLAZAR_LIVE_PG").expect("set DBLAZAR_LIVE_PG");
+    let (login, server) = ms.rsplit_once('@').unwrap();
+    let (user, ms_password) = login.split_once(':').unwrap();
+    let mssql = ConnectionProfile::new_mssql("throwaway mssql", server, user);
+    let (settings, pg_password) = dblazar_db::PgSettings::from_url(&pg).unwrap();
+    let mut postgres = ConnectionProfile::new_postgres("throwaway pg", "x", "x");
+    postgres.kind = ProfileKind::Postgres(settings);
+
+    for (p, password, shot) in [
+        (mssql, ms_password.to_string(), "mssql"),
+        (postgres, pg_password.unwrap_or_default(), "pg"),
+    ] {
+        let dir = temp_dir(&format!("backup-{shot}"));
+        let id = format!("shop{}", &Uuid::new_v4().simple().to_string()[..6]);
+        dblazar_db::ProfileStore::new(dir.join("connections.json"))
+            .save(std::slice::from_ref(&p))
+            .unwrap();
+        let mut h = harness(&dir);
+        app(&mut h).conn_mgr.open = false;
+        app(&mut h).session_passwords.insert(p.id, password);
+        app(&mut h).connect_tab(0, p.id, None);
+        let ready = |a: &DBlazarApp, db: Option<&str>| {
+            a.tabs()[0]
+                .conn
+                .as_ref()
+                .is_some_and(|c| c.status == ConnStatus::Ready && (db.is_none() || c.database.as_deref() == db))
+        };
+        wait(&mut h, "connection", 30, |a| ready(a, None));
+        let run = |h: &mut H<'_>, sql: &str| {
+            app(h).tabs[0].results = None;
+            app(h).tabs[0].editor.text = sql.into();
+            app(h).run(0, RunRequest::All);
+            wait(h, sql, 30, |a| a.tabs()[0].results.is_some());
+            let r = app(h).tabs[0].results.as_ref().unwrap();
+            assert!(r.ok, "{sql}: {:?}", r.error);
+        };
+        run(&mut h, &format!("create database {id}"));
+        app(&mut h).connect_tab(0, p.id, Some(id.clone()));
+        wait(&mut h, "the new database", 30, |a| ready(a, Some(&id)));
+        run(
+            &mut h,
+            "create table orders(i int); insert into orders values (1), (2), (3)",
+        );
+
+        connection_menu(&mut h, "Back up database…");
+        if shot == "mssql" {
+            wait(&mut h, "the server's folder", 20, |a| {
+                a.backup.as_ref().is_some_and(|b| b.file().ends_with(".bak"))
+            });
+        } else {
+            type_into(&mut h, "Backup file path", &dir.join("shop.dump").to_string_lossy());
+        }
+        h.run_steps(3);
+        save_shot(&mut h, &format!("20-backup-{shot}"));
+        h.get_by_label("Back up").click();
+        let r = wait_backup(&mut h);
+        assert!(r.is_ok(), "{r:?}");
+        h.run_steps(3);
+        save_shot(&mut h, &format!("21-backup-done-{shot}"));
+        let file = app(&mut h).backup.as_ref().unwrap().file().to_string();
+        h.get_by_label("Close").click();
+        h.run_steps(3);
+
+        run(&mut h, "delete from orders");
+        connection_menu(&mut h, "Restore database…");
+        type_into(&mut h, "Backup file path", &file);
+        h.key_press(egui::Key::Enter);
+        wait(&mut h, "what the file holds", 20, |a| {
+            a.backup
+                .as_ref()
+                .is_some_and(|b| b.contents().is_some_and(Result::is_ok))
+        });
+        h.run_steps(3);
+        h.get_by_label_contains("Replace the existing database").click();
+        h.run_steps(3);
+        save_shot(&mut h, &format!("22-restore-{shot}"));
+        h.get_by_label("Replace").click();
+        let r = wait_backup(&mut h);
+        assert!(r.is_ok(), "{r:?}");
+        h.run_steps(3);
+        save_shot(&mut h, &format!("23-restore-done-{shot}"));
+        // The tab was thrown out of the old database and is connected to the new one.
+        wait(&mut h, "the tab to reconnect", 30, |a| ready(a, Some(&id)));
+        assert_eq!(count_orders(&mut h).as_deref(), Some("3"));
+        wait(
+            &mut h,
+            "the schema",
+            30,
+            |a| matches!(a.schemas.get(&(p.id, id.clone())), Some(SchemaEntry::Ready(i)) if i.lookup(None, "orders").is_some()),
+        );
+        app(&mut h).connect_tab(0, p.id, None);
+        wait(&mut h, "connection", 30, |a| ready(a, None));
+        app(&mut h).meta.clear();
+        run(&mut h, &format!("drop database {id}"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

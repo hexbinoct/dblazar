@@ -14,6 +14,7 @@ use dblazar_core::Dialect;
 use dblazar_core::schema::SchemaIndex;
 use dblazar_db::{ConnectTarget, ConnectionProfile, Event, Notify, ProfileStore, Request, SecretStore, Session};
 
+use crate::backup::{BackupDialog, Mode, Outcome};
 use crate::connections::{ConnCtx, ConnManager, PasswordPrompt, PromptOutcome, tag_color};
 use crate::editor::RunRequest;
 use crate::files::{self, Encoding};
@@ -105,6 +106,7 @@ pub struct DBlazarApp {
     meta: HashMap<Uuid, MetaConn>,
     sidebar: SidebarState,
     conn_mgr: ConnManager,
+    backup: Option<BackupDialog>,
     prompt: Option<(PasswordPrompt, PendingConnect)>,
     confirm_close: Option<u64>,
     /// Tab title being edited in the tab bar.
@@ -148,6 +150,7 @@ impl DBlazarApp {
             meta: HashMap::new(),
             sidebar: SidebarState::default(),
             conn_mgr: ConnManager::default(),
+            backup: None,
             prompt: None,
             confirm_close: None,
             tab_rename: None,
@@ -380,6 +383,91 @@ impl DBlazarApp {
                 }
                 self.connect_tab(idx, profile, db);
             }
+        }
+    }
+
+    /// Open the backup or restore dialog for the active tab's connection.
+    fn open_backup(&mut self, mode: Mode) {
+        // One at a time: show the running one instead.
+        if let Some(b) = self.backup.as_mut().filter(|b| b.is_running()) {
+            b.open = true;
+            return;
+        }
+        let Some((pid, database)) = self.tabs.get(self.active).and_then(QueryTab::connect_target) else {
+            self.toast("Choose a connection for this tab first (toolbar, left)", true);
+            return;
+        };
+        let Some(profile) = self.profile(pid).cloned() else {
+            return;
+        };
+        let password = match self.password_for(&profile) {
+            PasswordLookup::NotNeeded => None,
+            PasswordLookup::Have(pw) => Some(pw),
+            PasswordLookup::Ask => {
+                self.toast("Connect this tab first; that asks for the password", true);
+                return;
+            }
+        };
+        // Databases created since the tab connected
+        if let Some(c) = self.tabs.get(self.active).and_then(|t| t.conn.as_ref()) {
+            c.session.send(Request::ListDatabases);
+        }
+        let target = ConnectTarget {
+            profile,
+            password,
+            database,
+        };
+        self.backup = Some(BackupDialog::new(mode, target, self.notify.clone()));
+    }
+
+    fn backup_dialog(&mut self, ctx: &egui::Context) {
+        let Some(b) = self.backup.as_mut() else { return };
+        let outcome = b.poll();
+        let databases = b.databases_of(&self.tabs);
+        b.show(ctx, databases);
+        match outcome {
+            Some(Outcome::Restored { profile, database }) => {
+                let note = (!b.open).then(|| b.message().map(str::to_string)).flatten();
+                if let Some(n) = note {
+                    self.toast(n, false);
+                }
+                self.after_restore(profile, &database);
+            }
+            Some(Outcome::Toast { text, error }) => self.toast(text, error),
+            None => {}
+        }
+    }
+
+    /// `database` was created or replaced: its connections are gone and its schema is another.
+    fn after_restore(&mut self, profile: Uuid, database: &str) {
+        self.schemas.retain(|(p, _), _| *p != profile);
+        self.meta.remove(&profile);
+        for tab in &mut self.tabs {
+            let Some(c) = tab.conn.as_ref().filter(|c| c.profile_id == profile) else {
+                continue;
+            };
+            let dialect = c.session.dialect();
+            if dialect == Dialect::Sqlite {
+                continue; // same file, same connection
+            }
+            let here = c.database.as_deref().is_some_and(|d| match dialect {
+                Dialect::MsSql => d.eq_ignore_ascii_case(database),
+                _ => d == database,
+            });
+            if here {
+                tab.wanted_profile = Some(profile);
+                tab.wanted_database = c.database.clone();
+                tab.conn = None;
+                tab.running = None;
+            } else {
+                c.session.send(Request::ListDatabases);
+            }
+        }
+        self.ensure_connected(self.active);
+        let connected = self.tabs.get(self.active).and_then(|t| t.conn.as_ref());
+        if let Some(c) = connected.filter(|c| c.profile_id == profile && c.status == ConnStatus::Ready) {
+            let db = c.database.clone().unwrap_or_else(|| "main".into());
+            self.ensure_schema(profile, &db);
         }
     }
 
@@ -947,6 +1035,7 @@ impl DBlazarApp {
             });
 
         let dialog_open = self.conn_mgr.open
+            || self.backup.as_ref().is_some_and(|b| b.open)
             || self.prompt.is_some()
             || self.confirm_close.is_some()
             || self.settings_open
@@ -1030,6 +1119,14 @@ impl DBlazarApp {
                         .and_then(|id| self.profile(id).cloned());
                     self.conn_mgr.open_for(cur.as_ref(), self.secrets.as_ref());
                 }
+                ui.separator();
+                if ui.button("Back up database…").clicked() {
+                    self.open_backup(Mode::Backup);
+                }
+                if ui.button("Restore database…").clicked() {
+                    self.open_backup(Mode::Restore);
+                }
+                ui.separator();
                 if ui.button("Disconnect this tab").clicked()
                     && let Some(tab) = self.tabs.get_mut(self.active)
                 {
@@ -1352,6 +1449,14 @@ impl DBlazarApp {
 
     fn status_bar(&mut self, ui: &mut Ui, t: &Theme) {
         ui.horizontal(|ui| {
+            if let Some(b) = self.backup.as_mut().filter(|b| !b.open)
+                && let Some(s) = b.status()
+            {
+                let text = RichText::new(format!("▶ {s}")).font(theme::hud(11.5)).color(t.warn);
+                if ui.link(text).on_hover_text("Show it").clicked() {
+                    b.open = true;
+                }
+            }
             let Some(tab) = self.tabs.get(self.active) else { return };
             let small = |s: String, c| RichText::new(s).font(theme::hud(11.5)).color(c);
             match &tab.conn {
@@ -1404,6 +1509,8 @@ impl DBlazarApp {
             self.schemas.retain(|(p, _), _| *p != pid);
             self.connect_tab(idx, pid, None);
         }
+
+        self.backup_dialog(ctx);
 
         // password prompt
         if let Some((prompt, _)) = self.prompt.as_mut() {
