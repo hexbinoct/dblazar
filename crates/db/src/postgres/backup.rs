@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dblazar_core::Dialect;
 
@@ -16,6 +16,8 @@ use crate::profile::{PgSettings, PgSsl};
 /// PostgreSQL silently cuts names at 63 bytes.
 const MAX_NAME: usize = 63;
 const SYSTEM_DATABASES: [&str; 3] = ["postgres", "template0", "template1"];
+/// How long to go on disconnecting people. The server itself waits 5 s in each attempt.
+const IN_USE_TIMEOUT: Duration = Duration::from_secs(12);
 /// A newer `pg_restore` sets options an older server does not know. Harmless.
 const HARMLESS: &str = "unrecognized configuration parameter";
 
@@ -628,15 +630,14 @@ async fn retry_in_use(conn: &mut Conn, database: &str, sql: &str) -> JobResult<(
         "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = {} AND pid <> pg_backend_pid()",
         literal(database)
     );
-    let mut tries = 0;
+    let started = Instant::now();
     loop {
-        // May be refused for other people's connections; the statement then says so.
+        // Refused for the connections of roles above ours; then there is no point in waiting.
         let kicked = conn.rows(&kick).await;
         match conn.rows(sql).await {
             Ok(_) => return Ok(()),
             // object_in_use
-            Err(PgError::Server(m)) if m.code == "55006" && tries < 40 => {
-                tries += 1;
+            Err(PgError::Server(m)) if m.code == "55006" && kicked.is_ok() && started.elapsed() < IN_USE_TIMEOUT => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             Err(e) => {
@@ -670,13 +671,16 @@ async fn traits_of(conn: &mut Conn, database: &str, server: u32) -> JobResult<Tr
     let row = rows.first().ok_or("The database disappeared.")?;
     let col = |i: usize| row.get(i).and_then(|v| v.as_deref()).unwrap_or_default();
     let mut create = format!(
-        " OWNER {} ENCODING {} LC_COLLATE {} LC_CTYPE {} TABLESPACE {}",
+        " OWNER {} ENCODING {} LC_COLLATE {} LC_CTYPE {}",
         ident(col(0)),
         literal(col(1)),
         literal(col(2)),
-        literal(col(3)),
-        ident(col(7))
+        literal(col(3))
     );
+    // Naming the default takes a privilege ordinary roles don't have.
+    if col(7) != "pg_default" {
+        create.push_str(&format!(" TABLESPACE {}", ident(col(7))));
+    }
     match col(4) {
         "i" => create.push_str(&format!(" LOCALE_PROVIDER icu ICU_LOCALE {}", literal(col(5)))),
         "b" => create.push_str(&format!(" LOCALE_PROVIDER builtin BUILTIN_LOCALE {}", literal(col(5)))),

@@ -95,6 +95,9 @@ or just run `./dblazar` from the unpacked folder.
   Tools" of the installer on Windows. DBlazar looks in the usual folders and the PATH; set
   `DBLAZAR_PG_BIN` for another one. Roles are not part of a backup: untick "Owners and permissions"
   to restore where they don't exist. Plain `.sql` dumps need `psql`.
+- Rights: on SQL Server an administrator can do all of this. A login that may only create
+  databases can restore under a new name, and replace databases it owns from its own backups.
+  On PostgreSQL the owner of the database is enough, if the role may create databases.
 - Not included: SQL Server log and differential backups, Azure SQL Database (it makes its own).
 
 ## Build from source

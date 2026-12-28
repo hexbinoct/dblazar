@@ -360,12 +360,31 @@ impl Server<'_> {
         })
     }
 
-    async fn exists(&mut self, database: &str) -> JobResult<bool> {
+    /// `ONLINE`, `RESTORING`, …; None when there is no such database.
+    async fn state(&mut self, database: &str) -> JobResult<Option<String>> {
         let sql = format!(
-            "SELECT CAST(database_id AS int) FROM sys.databases WHERE name = {}",
+            "SELECT state_desc FROM sys.databases WHERE name = {}",
             literal(database)
         );
-        Ok(self.number(&sql).await?.is_some())
+        self.string(&sql).await
+    }
+
+    /// Does this database consist of the files we are restoring? Only then may it be dropped:
+    /// somebody could have created one of the same name meanwhile.
+    async fn is_ours(&mut self, database: &str) -> JobResult<bool> {
+        let files: Vec<String> = self.files.iter().map(|f| literal(f)).collect();
+        let sql = format!(
+            "SELECT count(*) FROM sys.master_files WHERE database_id = DB_ID({}) AND physical_name IN ({})",
+            literal(database),
+            files.join(", ")
+        );
+        Ok(self.number(&sql).await?.unwrap_or(0) > 0)
+    }
+
+    /// May this login open it? (An administrator may, unless it is not online.)
+    async fn has_access(&mut self, database: &str) -> JobResult<bool> {
+        let sql = format!("SELECT HAS_DBACCESS({})", literal(database));
+        Ok(self.number(&sql).await? == Some(1))
     }
 
     /// Folders for the data and log files: those of the database being replaced, else the
@@ -409,9 +428,16 @@ impl Server<'_> {
         if SYSTEM_DATABASES.iter().any(|s| s.eq_ignore_ascii_case(database)) {
             return Err(format!("{database} is a system database; restore it with SQL Server's own tools.").into());
         }
-        let exists = self.exists(database).await?;
-        if exists && !replace {
+        let old = self.state(database).await?;
+        if old.is_some() && !replace {
             return Err(format!("The database {database} already exists.").into());
+        }
+        if old.as_deref() == Some("ONLINE") && !self.has_access(database).await? {
+            return Err(format!(
+                "Your login has no access to {database}, so it cannot replace it. \
+                 Restore under another name, or ask a server administrator."
+            )
+            .into());
         }
         let set = self.newest_full_backup(file).await?;
         let from = format!("FROM DISK = {} WITH FILE = {}", literal(file), set.position);
@@ -438,28 +464,47 @@ impl Server<'_> {
         // Refused for a backup made without checksums.
         let checksum = if set.checksums { ", CHECKSUM" } else { "" };
         self.cx.check()?;
+        // Only a replacement needs the detour: renaming takes access to the restored database,
+        // which a login that is no administrator may not have.
+        let name = if old.is_some() { temp.as_str() } else { database };
         let sql = format!(
             "RESTORE DATABASE {} {from}{moves}{checksum}, STATS = 2",
-            quote_bracket(&temp)
+            quote_bracket(name)
         );
         let restored = self.exec(&sql, "Restoring…", Some((0.0, 1.0))).await;
         if let Err(e) = restored.and_then(|()| self.cx.check()) {
-            return Err(self.discard(&temp, e).await);
+            return Err(self.discard(name, e).await);
         }
-        self.swap(&temp, database, exists).await
+        let access = self.has_access(name).await.unwrap_or(true);
+        match old {
+            None if access => Ok(JobOutput::Finished(format!("Restored {database}"))),
+            None => Ok(JobOutput::Finished(format!(
+                "Restored {database}, but your login cannot open it, because the backup comes from another owner. \
+                 A server administrator can give it to you: ALTER AUTHORIZATION ON DATABASE::{} TO <your login>",
+                quote_bracket(database)
+            ))),
+            Some(_) if !access => {
+                let why = format!(
+                    "The backup is fine, but it comes from another owner, and only a server administrator may then \
+                     put it in the place of {database}. Nothing was changed; you can restore it under another name."
+                );
+                Err(self.discard(&temp, why.into()).await)
+            }
+            Some(state) => self.swap(&temp, database, &state).await,
+        }
     }
 
     /// Drop the unfinished database after `why`.
-    async fn discard(&mut self, temp: &str, why: JobError) -> JobError {
+    async fn discard(&mut self, name: &str, why: JobError) -> JobError {
         self.cx.progress(None, "Cleaning up…");
         for attempt in 0..2 {
             if attempt > 0 && self.reconnect().await.is_err() {
                 break;
             }
-            let gone = match self.exists(temp).await {
+            let gone = match self.is_ours(name).await {
                 Ok(false) => true,
                 Ok(true) => {
-                    let sql = format!("DROP DATABASE {}", quote_bracket(temp));
+                    let sql = format!("DROP DATABASE {}", quote_bracket(name));
                     self.exec(&sql, "Cleaning up…", None).await.is_ok()
                 }
                 Err(_) => false,
@@ -469,7 +514,8 @@ impl Server<'_> {
             }
         }
         JobError::Failed(format!(
-            "{why}\nThe unfinished database {temp} could not be removed; drop it by hand."
+            "{why}\nThe unfinished database {name} could not be removed. Drop it by hand; \
+             that may take a server administrator."
         ))
     }
 
@@ -495,15 +541,25 @@ impl Server<'_> {
         ))
     }
 
-    /// Give the restored database its name, taking it from the old one if there is one.
-    async fn swap(&mut self, temp: &str, database: &str, exists: bool) -> JobResult {
+    /// Put the restored database in the place of the old one.
+    async fn swap(&mut self, temp: &str, database: &str, old_state: &str) -> JobResult {
         let (new, name) = (quote_bracket(temp), quote_bracket(database));
         let rename = format!("USE master; ALTER DATABASE {new} MODIFY NAME = {name}");
-        let done = format!("Restored {database}");
-        if !exists {
-            return match self.exec(&rename, "Finishing…", None).await {
-                Ok(()) => Ok(JobOutput::Finished(done)),
-                Err(e) => Err(self.discard(temp, e).await),
+        let done = format!("Restored {database}, replacing the old one");
+        if old_state != "ONLINE" {
+            // Offline, damaged or half restored: it cannot be renamed, but dropped. SQL Server
+            // then keeps its files, so even this can be undone.
+            if let Err(e) = self
+                .exec(&format!("DROP DATABASE {name}"), "Replacing the old database…", None)
+                .await
+            {
+                return Err(self.discard(temp, e).await);
+            }
+            return match self.exec(&rename, "Replacing the old database…", None).await {
+                Ok(()) => Ok(JobOutput::Finished(format!(
+                    "{done}. That one was {old_state}, so its files are still on the server"
+                ))),
+                Err(e) => Err(format!("{e}\nThe restored database is complete, under the name {temp}.").into()),
             };
         }
         let old_name = temp_name(database, "replaced", 120);
@@ -539,9 +595,9 @@ impl Server<'_> {
             .exec(&format!("DROP DATABASE {old}"), "Removing the old database…", None)
             .await
         {
-            Ok(()) => Ok(JobOutput::Finished(format!("{done}, replacing the old one"))),
+            Ok(()) => Ok(JobOutput::Finished(done)),
             Err(e) => Ok(JobOutput::Finished(format!(
-                "{done}. The old one could not be removed and is still there as {old_name}: {e}"
+                "Restored {database}. The old one could not be removed and is still there as {old_name}: {e}"
             ))),
         }
     }

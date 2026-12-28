@@ -400,7 +400,7 @@ fn mssql_failed_or_stopped_restores_change_nothing() {
         intact();
     }
     assert!(fails(&t, restore(&file, "MSDB", true)).contains("system database"));
-    let e = fails(&t, backup(&id, "/no/such/x.bak"));
+    let e = fails(&t, backup(&id, &format!("{file}/x.bak")));
     assert!(
         e.contains("Cannot open backup device") && !e.contains("terminating"),
         "{e}"
@@ -409,6 +409,98 @@ fn mssql_failed_or_stopped_restores_change_nothing() {
     let e = stop_midway(&t, backup(&id, &format!("{folder}{id}_stopped.bak")));
     assert_eq!(e, Err(JobError::Canceled));
     intact();
+    sql(&t, None, &format!("drop database {id}"));
+    mssql_delete_files(&t, &folder, &id);
+}
+
+/// May create databases, but is no administrator.
+#[test]
+#[ignore = "needs a throwaway SQL Server; set DBLAZAR_THROWAWAY_MSSQL"]
+fn mssql_restore_with_a_limited_login() {
+    let admin = mssql();
+    let (folder, id) = mssql_place(&admin);
+    let file = format!("{folder}{id}.bak");
+    let password = "Xk9-quartz-77";
+    sql(
+        &admin,
+        None,
+        &format!(
+            "create login {id}_login with password = '{password}'; alter server role dbcreator add member {id}_login; create database {id}"
+        ),
+    );
+    sql(&admin, Some(&id), "create table t(i int); insert t values (1)");
+    assert!(run(&admin, backup(&id, &file)).is_ok());
+    let mut limited = admin.clone();
+    limited.password = Some(password.into());
+    if let ProfileKind::MsSql(s) = &mut limited.profile.kind {
+        s.auth = dblazar_db::MsSqlAuth::SqlLogin {
+            user: format!("{id}_login"),
+        };
+    }
+
+    let e = fails(&limited, restore(&file, &id, true));
+    assert!(e.contains("no access"), "{e}");
+    let r = run(&limited, restore(&file, &format!("{id}_new"), false));
+    assert!(
+        matches!(&r, Ok(JobOutput::Finished(m)) if m.contains("ALTER AUTHORIZATION")),
+        "{r:?}"
+    );
+    assert_eq!(sql(&admin, Some(&format!("{id}_new")), "select i from t"), ["1"]);
+
+    // its own database, but somebody else's backup
+    let own = format!("{id}_own");
+    sql(&limited, None, &format!("create database {own}"));
+    sql(&limited, Some(&own), "create table mine(i int)");
+    let e = fails(&limited, restore(&file, &own, true));
+    assert!(e.contains("another owner") && e.contains("Nothing was changed"), "{e}");
+    assert_eq!(sql(&limited, Some(&own), "select count(*) from mine"), ["0"]);
+
+    // its own database and backup: no difference to an administrator
+    let own_file = format!("{folder}{id}_own.bak");
+    assert!(run(&limited, backup(&own, &own_file)).is_ok());
+    sql(&limited, Some(&own), "insert mine values (1)");
+    let r = run(&limited, restore(&own_file, &own, true));
+    assert!(
+        matches!(&r, Ok(JobOutput::Finished(m)) if m.ends_with("replacing the old one")),
+        "{r:?}"
+    );
+    assert_eq!(sql(&limited, Some(&own), "select count(*) from mine"), ["0"]);
+
+    let all = [
+        format!("{id} MULTI_USER"),
+        format!("{id}_new MULTI_USER"),
+        format!("{own} MULTI_USER"),
+    ];
+    assert_eq!(mssql_databases(&admin, &id), all);
+    sql(
+        &admin,
+        None,
+        &format!("drop database {id}, {id}_new, {own}; drop login {id}_login"),
+    );
+    mssql_delete_files(&admin, &folder, &id);
+}
+
+#[test]
+#[ignore = "needs a throwaway SQL Server; set DBLAZAR_THROWAWAY_MSSQL"]
+fn mssql_replaces_a_database_that_does_not_open() {
+    let t = mssql();
+    let (folder, id) = mssql_place(&t);
+    let file = format!("{folder}{id}.bak");
+    sql(&t, None, &format!("create database {id}"));
+    sql(&t, Some(&id), "create table t(i int); insert t values (1)");
+    assert!(run(&t, backup(&id, &file)).is_ok());
+    sql(
+        &t,
+        None,
+        &format!("alter database {id} set offline with rollback immediate"),
+    );
+    let r = run(&t, restore(&file, &id, true));
+    assert!(
+        matches!(&r, Ok(JobOutput::Finished(m)) if m.contains("was OFFLINE")),
+        "{r:?}"
+    );
+    assert_eq!(sql(&t, Some(&id), "select i from t"), ["1"]);
+    assert_eq!(mssql_databases(&t, &id), [format!("{id} MULTI_USER")]);
     sql(&t, None, &format!("drop database {id}"));
     mssql_delete_files(&t, &folder, &id);
 }
@@ -578,6 +670,51 @@ fn pg_failed_or_stopped_jobs_change_nothing() {
     assert!(fails(&t, restore(&file, "postgres", true)).contains("another name"));
     intact();
     sql(&t, None, &format!("drop database {id}"));
+}
+
+/// Hosted servers give nobody a superuser.
+#[test]
+#[ignore = "needs a throwaway PostgreSQL; set DBLAZAR_LIVE_PG"]
+fn pg_replace_as_an_ordinary_role() {
+    let admin = pg("DBLAZAR_LIVE_PG");
+    let d = TempDir::new();
+    let (id, file) = (pg_id(), d.file("x.dump"));
+    sql(
+        &admin,
+        None,
+        &format!("create role {id}_u login createdb password 'pw'"),
+    );
+    let mut t = admin.clone();
+    t.password = Some("pw".into());
+    if let ProfileKind::Postgres(s) = &mut t.profile.kind {
+        s.user = format!("{id}_u");
+        s.database = "postgres".into();
+    }
+    sql(&t, None, &format!("create database {id}"));
+    sql(
+        &t,
+        None,
+        &format!("alter database {id} set work_mem to '9MB'; revoke connect on database {id} from public"),
+    );
+    sql(&t, Some(&id), "create table t(i int); insert into t values (1), (2)");
+    let r = run(&t, backup(&id, &file));
+    assert!(r.is_ok(), "{r:?}");
+    sql(&t, Some(&id), "delete from t");
+    let r = run(&t, restore(&file, &id, true));
+    assert!(
+        matches!(&r, Ok(JobOutput::Finished(m)) if m.ends_with("replacing the old one")),
+        "{r:?}"
+    );
+    assert_eq!(sql(&t, Some(&id), "select count(*) from t"), ["2"]);
+    assert_eq!(sql(&t, Some(&id), "show work_mem"), ["9MB"]);
+    // while an administrator, whom this role may not disconnect, is using it: put back as it was
+    let tab = open(&admin, Some(&id));
+    let e = fails(&t, restore(&file, &id, true));
+    assert!(e.contains("being accessed by other users"), "{e}");
+    assert_eq!(pg_databases(&admin, &id), [format!("{id} true")]);
+    drop(tab);
+    sql(&admin, None, &format!("drop database {id} with (force)"));
+    sql(&admin, None, &format!("drop role {id}_u"));
 }
 
 /// The newer tool sets options the older server does not know.
