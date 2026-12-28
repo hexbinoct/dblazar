@@ -1,0 +1,19 @@
+[package]
+name = "dblazar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dblazar-db = { workspace = true }
+dblazar-ui = { workspace = true }
+egui = { workspace = true }
+eframe = { workspace = true }
+uuid = { workspace = true }
+log = { workspace = true }
+
+[build-dependencies]
+embed-resource = "3.0.12"

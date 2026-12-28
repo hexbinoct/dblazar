@@ -1,0 +1,35 @@
+[package]
+name = "dblazar-db"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dblazar-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+uuid = { workspace = true }
+directories = { workspace = true }
+rusqlite = { workspace = true }
+tiberius = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+postgres-protocol = { workspace = true }
+tokio-native-tls = { workspace = true }
+native-tls = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+rust_decimal = { workspace = true }
+fallible-iterator = "0.2"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+keyring-core = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1"
+
+[dev-dependencies]

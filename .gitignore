@@ -1,0 +1,5 @@
+/target
+
+# vendored tiberius: upstream CI and docker test certificates are not needed to build
+/vendor/tiberius/.github/
+/vendor/tiberius/docker/
