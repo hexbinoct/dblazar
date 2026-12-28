@@ -13,10 +13,20 @@ jobs:
     # Public repo only: Actions minutes on private repos are metered, so a private
     # copy of this repo skips the job instead of spending them.
     if: ${{ !github.event.repository.private }}
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2 # toolchain comes from rust-toolchain.toml
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Password store (Linux keyring)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends dbus gnome-keyring
+          packaging/linux/test-keyring.sh

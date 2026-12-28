@@ -21,7 +21,7 @@ pub enum DbError {
     Config(String),
 }
 
-/// `%APPDATA%\dblazar` (Windows) / the platform equivalent; falls back to `./dblazar-data`.
+/// `%APPDATA%\dblazar` (Windows), `~/.config/dblazar` (Linux); falls back to `./dblazar-data`.
 pub fn data_dir() -> std::path::PathBuf {
     directories::ProjectDirs::from("", "", "dblazar")
         .map(|d| d.config_dir().to_path_buf())

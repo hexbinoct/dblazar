@@ -4,7 +4,7 @@ members = ["crates/*", "apps/*"]
 default-members = ["apps/dblazar"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.95"
@@ -37,7 +37,7 @@ rust_decimal = "1"
 
 # ui
 egui = "0.37"
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "accesskit", "persistence", "clipboard"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "accesskit", "persistence", "clipboard", "wayland", "x11"] }
 egui_kittest = "0.37"
 rfd = "0.17"
 arboard = { version = "3", default-features = false }

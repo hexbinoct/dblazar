@@ -1,5 +1,6 @@
-//! Where saved passwords live: the OS credential store (Windows Credential Manager),
-//! keyed by profile id. Never in a file of ours.
+//! Where saved passwords live: the OS credential store (Windows Credential Manager, or the
+//! Secret Service on Linux: GNOME Keyring, KWallet, KeePassXC), keyed by profile id. Never in
+//! a file of ours.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -14,6 +15,8 @@ pub trait SecretStore: Send + Sync {
     fn get(&self, id: &Uuid) -> Result<Option<String>, String>;
     fn set(&self, id: &Uuid, password: &str) -> Result<(), String>;
     fn delete(&self, id: &Uuid) -> Result<(), String>;
+    /// What the UI calls the place passwords are saved in; None if they don't outlive the app.
+    fn saved_in(&self) -> Option<&'static str>;
 }
 
 /// The operating system's credential store.
@@ -30,7 +33,14 @@ fn init_store() -> Result<(), String> {
             keyring_core::set_default_store(store);
             Ok(())
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
+        {
+            // Fails when no D-Bus session or no keyring service is running.
+            let store = zbus_secret_service_keyring_store::Store::new().map_err(|e| e.to_string())?;
+            keyring_core::set_default_store(store);
+            Ok(())
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         {
             Err("no OS credential store is configured on this platform".to_string())
         }
@@ -80,6 +90,14 @@ impl SecretStore for OsKeyring {
         }
         Ok(())
     }
+
+    fn saved_in(&self) -> Option<&'static str> {
+        Some(if cfg!(windows) {
+            "Windows Credential Manager"
+        } else {
+            "the system keyring"
+        })
+    }
 }
 
 /// In-memory store: used by tests, and as the fallback when the OS store is unavailable
@@ -104,6 +122,10 @@ impl SecretStore for MemorySecrets {
         self.0.lock().map_err(|e| e.to_string())?.remove(id);
         Ok(())
     }
+
+    fn saved_in(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -121,9 +143,14 @@ mod tests {
         assert_eq!(s.get(&id), Ok(None));
     }
 
-    /// Touches the real Windows Credential Manager (creates and removes one entry).
+    /// Touches the real credential store (creates and removes one entry). On Linux that needs a
+    /// running, unlocked keyring: `packaging/linux/test-keyring.sh` starts a private one.
     #[test]
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "needs a Secret Service; run packaging/linux/test-keyring.sh"
+    )]
     fn os_keyring_round_trip() {
         let s = OsKeyring;
         let id = Uuid::new_v4();
@@ -134,7 +161,11 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "needs a Secret Service; run packaging/linux/test-keyring.sh"
+    )]
     fn passwords_saved_under_the_old_name_are_found_and_deleted() {
         let s = OsKeyring;
         let id = Uuid::new_v4();

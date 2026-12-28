@@ -255,6 +255,9 @@ fn build_config(s: &MsSqlSettings, password: Option<&str>, database: Option<&str
 }
 
 async fn connect(s: &MsSqlSettings, password: Option<&str>, database: Option<&str>) -> Result<Conn, String> {
+    if cfg!(not(windows)) && s.auth == MsSqlAuth::Windows {
+        return Err("Windows authentication works only in DBlazar for Windows. Use a SQL Server login.".into());
+    }
     let config = build_config(s, password, database);
     let fut = async {
         let tcp = TcpStream::connect_named(&config)
@@ -294,9 +297,13 @@ fn describe_connect_error(e: &tiberius::error::Error, s: &MsSqlSettings) -> Stri
     format!("{base}{hint}")
 }
 
-/// Schannel's SEC_E_ALGORITHM_MISMATCH (0x80090331): no TLS version/cipher both sides accept.
+/// No TLS version/cipher both sides accept: Schannel's SEC_E_ALGORITHM_MISMATCH (0x80090331),
+/// or OpenSSL's "unsupported protocol" (Linux).
 fn is_tls_version_mismatch(message: &str) -> bool {
-    message.contains("-2146893007") || message.to_lowercase().contains("do not possess a common algorithm")
+    let lower = message.to_lowercase();
+    message.contains("-2146893007")
+        || lower.contains("do not possess a common algorithm")
+        || lower.contains("unsupported protocol")
 }
 
 fn server_message(e: &tiberius::error::Error) -> String {
@@ -802,6 +809,11 @@ mod tests {
             trust_cert: false,
         };
         assert!(describe_connect_error(&err, &s).contains("Off (old servers)"));
+        // What OpenSSL says about the same server.
+        let openssl = tiberius::error::Error::Tls(
+            "error:0A000102:SSL routines:ssl_choose_client_version:unsupported protocol".into(),
+        );
+        assert!(describe_connect_error(&openssl, &s).contains("Off (old servers)"));
         s.encrypt = Encrypt::Off;
         assert!(!describe_connect_error(&err, &s).contains("Off (old servers)"));
     }

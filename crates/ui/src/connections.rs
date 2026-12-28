@@ -388,7 +388,11 @@ impl ConnManager {
                             ui.add(
                                 egui::TextEdit::singleline(path)
                                     .desired_width(220.0)
-                                    .hint_text("C:\\data\\app.db  or  :memory:"),
+                                    .hint_text(if cfg!(windows) {
+                                        "C:\\data\\app.db  or  :memory:"
+                                    } else {
+                                        "/home/me/app.db  or  :memory:"
+                                    }),
                             );
                             if ui.button("Browse…").clicked()
                                 && let Some(f) = rfd::FileDialog::new()
@@ -422,6 +426,7 @@ impl ConnManager {
                             &mut d.password_dirty,
                             d.has_saved_secret,
                             &mut d.profile.save_password,
+                            cx.secrets.saved_in(),
                             &self.test_databases,
                         );
                     }
@@ -434,6 +439,7 @@ impl ConnManager {
                             &mut d.password_dirty,
                             d.has_saved_secret,
                             &mut d.profile.save_password,
+                            cx.secrets.saved_in(),
                             &self.test_databases,
                         );
                     }
@@ -530,6 +536,7 @@ fn mssql_fields(
     password_dirty: &mut bool,
     has_saved_secret: bool,
     save_password: &mut bool,
+    saved_in: Option<&str>,
     databases: &[String],
 ) {
     ui.label("Server");
@@ -567,14 +574,24 @@ fn mssql_fields(
         if ui.radio(is_sql, "SQL Server login").clicked() && !is_sql {
             s.auth = MsSqlAuth::SqlLogin { user: "sa".into() };
         }
-        if ui.radio(!is_sql, "Windows").clicked() {
+        // Integrated login needs Windows; still shown for a profile that already uses it.
+        if (cfg!(windows) || !is_sql) && ui.radio(!is_sql, "Windows").clicked() {
             s.auth = MsSqlAuth::Windows;
         }
     });
     ui.end_row();
 
     if let MsSqlAuth::SqlLogin { user } = &mut s.auth {
-        login_fields(ui, t, user, password, password_dirty, has_saved_secret, save_password);
+        login_fields(
+            ui,
+            t,
+            user,
+            password,
+            password_dirty,
+            has_saved_secret,
+            save_password,
+            saved_in,
+        );
     }
 
     database_field(ui, &mut s.database, "login default", databases);
@@ -603,6 +620,7 @@ fn postgres_fields(
     password_dirty: &mut bool,
     has_saved_secret: bool,
     save_password: &mut bool,
+    saved_in: Option<&str>,
     databases: &[String],
 ) {
     ui.label("Host");
@@ -640,6 +658,7 @@ fn postgres_fields(
         password_dirty,
         has_saved_secret,
         save_password,
+        saved_in,
     );
     database_field(ui, &mut s.database, "same as user", databases);
 
@@ -656,6 +675,7 @@ fn postgres_fields(
 }
 
 /// User, password and "Save password" rows.
+#[allow(clippy::too_many_arguments)]
 fn login_fields(
     ui: &mut Ui,
     t: &Theme,
@@ -664,6 +684,7 @@ fn login_fields(
     password_dirty: &mut bool,
     has_saved_secret: bool,
     save_password: &mut bool,
+    saved_in: Option<&str>,
 ) {
     ui.label("User");
     ui.add(egui::TextEdit::singleline(user).desired_width(200.0));
@@ -692,10 +713,10 @@ fn login_fields(
     ui.vertical(|ui| {
         ui.checkbox(save_password, "Save password");
         ui.label(
-            RichText::new(if *save_password {
-                "Stored in Windows Credential Manager, not in DBlazar's files."
-            } else {
-                "Asked once per run, kept in memory only."
+            RichText::new(match (*save_password, saved_in) {
+                (true, Some(place)) => format!("Stored in {place}, not in DBlazar's files."),
+                (true, None) => "No system keyring found: remembered only until DBlazar closes.".into(),
+                (false, _) => "Asked once per run, kept in memory only.".into(),
             })
             .small()
             .color(t.text_faint),
@@ -735,6 +756,8 @@ pub struct PasswordPrompt {
     pub label: String,
     password: String,
     remember: bool,
+    /// Where a remembered password goes; None offers no "Save password".
+    saved_in: Option<&'static str>,
     focus: bool,
 }
 
@@ -745,13 +768,14 @@ pub enum PromptOutcome {
 }
 
 impl PasswordPrompt {
-    pub fn new(p: &ConnectionProfile) -> Self {
+    pub fn new(p: &ConnectionProfile, saved_in: Option<&'static str>) -> Self {
         let user = p.login_user().unwrap_or("");
         PasswordPrompt {
             profile_id: p.id,
             label: format!("{user}@{}", p.target_label()),
             password: String::new(),
             remember: false,
+            saved_in,
             focus: true,
         }
     }
@@ -773,7 +797,9 @@ impl PasswordPrompt {
                 r.request_focus();
                 self.focus = false;
             }
-            ui.checkbox(&mut self.remember, "Save password (Windows Credential Manager)");
+            if let Some(place) = self.saved_in {
+                ui.checkbox(&mut self.remember, format!("Save password ({place})"));
+            }
             ui.add_space(6.0);
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {

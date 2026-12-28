@@ -32,4 +32,9 @@ keyring-core = "1"
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1"
 
+# Secret Service (GNOME Keyring, KWallet, KeePassXC). 1.x shares zbus 5 with accesskit; 2.x is
+# on zbus 6 and would build a second copy.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
+
 [dev-dependencies]

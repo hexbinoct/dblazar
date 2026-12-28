@@ -1,9 +1,9 @@
 # DBlazar
 
 A fast, compact desktop SQL IDE for **SQL Server**, **PostgreSQL** and **SQLite** — a lightweight
-alternative to SSMS and pgAdmin for everyday querying. Native Windows app written in Rust with
-[egui](https://github.com/emilk/egui): one small `.exe`, starts instantly, scrolls a
-million-row result smoothly.
+alternative to SSMS and pgAdmin for everyday querying. Native app for **Windows and Linux** written in
+Rust with [egui](https://github.com/emilk/egui): one small program, starts instantly, scrolls
+a million-row result smoothly.
 
 ![DBlazar — Neon Night theme, scope-aware autocomplete over a 300k-row result](docs/screenshots/neon-night.png)
 
@@ -17,8 +17,9 @@ million-row result smoothly.
   tables, transaction), like SSMS windows. New tabs inherit the current connection.
   Rename a tab by right-clicking it (or double-click / F2); the name is kept across restarts.
 - **Saved connections** — add / edit / duplicate / delete; per profile choose to **save the
-  password** (Windows Credential Manager — never written to DBlazar's files) or be asked once
-  per run. Test button, tag colour, SQL login or Windows auth, encryption level. For
+  password** (Windows Credential Manager, or the system keyring on Linux — never written to
+  DBlazar's files) or be asked once
+  per run. Test button, tag colour, SQL login or Windows auth (on Windows), encryption level. For
   PostgreSQL you can paste a `postgres://…` URL into the Host field.
 - **Database switcher** (SQL Server, PostgreSQL) per tab; `USE x` in a T-SQL script updates it.
 - **Scope-aware autocomplete** for every dialect: after `FROM`/`JOIN` tables; in
@@ -44,33 +45,60 @@ million-row result smoothly.
 
 ## Download
 
-Grab `dblazar-<version>-windows-x64.exe` from [Releases](../../releases) — a single exe, no
-installer, no runtime. Requires **Windows 10/11 (x64)** with DirectX 12. The exe isn't
-code-signed, so SmartScreen may ask you to confirm the first run ("More info → Run anyway");
-each release lists the file's SHA-256. Open `.sql` files by passing them on the command
-line or dropping them on the window.
+From [Releases](../../releases); each release lists the files' SHA-256. Open `.sql` files by
+passing them on the command line or dropping them on the window.
+
+### Windows
+
+`dblazar-<version>-windows-x64.exe` — a single exe, no installer, no runtime. Requires **Windows 10/11 (x64)** with DirectX 12. The exe isn't
+code-signed, so SmartScreen may ask you to confirm the first run ("More info → Run anyway").
 
 Settings, saved connections and the restored session live in `%APPDATA%\dblazar\config\`;
 saved passwords live only in Windows Credential Manager.
 
-> Windows only for now: passwords use Windows Credential Manager, rendering is DirectX 12,
-> fonts come from the system. egui itself is cross-platform, so other platforms are
-> possible later.
+### Linux
+
+x64, glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch, …), X11 or Wayland,
+with a Vulkan or OpenGL driver.
+
+```bash
+sudo apt install ./dblazar-<version>-linux-x64.deb            # Debian, Ubuntu, Mint, …
+
+tar xf dblazar-<version>-linux-x64.tar.gz                     # any other distribution:
+cd dblazar-<version>-linux-x64 && ./install.sh                # menu entry + ~/.local/bin, no root
+```
+
+or just run `./dblazar` from the unpacked folder. It needs OpenSSL 3, which these
+distributions ship.
+
+- Settings live in `~/.config/dblazar/`. Saved passwords go to the desktop's keyring (GNOME
+  Keyring, KWallet, KeePassXC); without one, DBlazar asks once per run.
+- The file dialogs come from `xdg-desktop-portal`, which every major desktop includes.
+- Fonts: Inter and Cascadia Mono or JetBrains Mono if installed, else the system's.
+- Not on Linux: Windows (integrated) authentication, and, under Wayland, dropping files on
+  the window (use Open, or the command line).
 
 ## Build from source
 
 Needs [rustup](https://rustup.rs) (the toolchain pinned in `rust-toolchain.toml` installs
-itself) and the Windows SDK's `rc.exe` (comes with the Visual Studio C++ build tools) to
-embed the icon.
+itself), and:
+
+- Windows: the SDK's `rc.exe` (comes with the Visual Studio C++ build tools) to embed the icon.
+- Linux: a C compiler, `pkg-config` and OpenSSL's headers
+  (`sudo apt install build-essential pkg-config libssl-dev`).
 
 ```bash
-cargo run --release -p dblazar            # or: target/release/dblazar.exe file.sql
+cargo run --release -p dblazar            # or: target/release/dblazar file.sql
+
+# the Linux release files → target/dist (built on Ubuntu 22.04 for its older glibc)
+docker run --rm -v "$PWD:/src" -w /src ubuntu:22.04 packaging/linux/build.sh v0.2.0
 ```
 
 ## Develop
 
 ```bash
-cargo test --workspace                                  # 124 tests, no server needed
+cargo test --workspace                                  # no server needed
+packaging/linux/test-keyring.sh                         # Linux: saved passwords, in a private keyring
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 python apps/dblazar/assets/make_icon.py preview.png        # regenerate the app icon (+ preview sheet)

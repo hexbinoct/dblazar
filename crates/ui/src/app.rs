@@ -246,7 +246,7 @@ impl DBlazarApp {
             PasswordLookup::Have(pw) => Some(pw),
             PasswordLookup::Ask => {
                 self.prompt = Some((
-                    PasswordPrompt::new(&p),
+                    PasswordPrompt::new(&p, self.secrets.saved_in()),
                     PendingConnect {
                         tab_uid: uid,
                         profile: profile_id,

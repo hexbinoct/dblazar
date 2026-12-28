@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=DBlazar
+GenericName=SQL IDE
+Comment=Query SQL Server, PostgreSQL and SQLite
+Exec=dblazar %F
+Icon=dblazar
+Terminal=false
+Categories=Development;Database;
+Keywords=sql;database;query;postgres;sqlite;mssql;
+MimeType=application/sql;text/x-sql;
+StartupWMClass=dblazar

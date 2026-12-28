@@ -15,5 +15,10 @@ eframe = { workspace = true }
 uuid = { workspace = true }
 log = { workspace = true }
 
+# Not used directly: turns on window decorations for Wayland desktops that leave them to the app
+# (GNOME), and loads libwayland at run time so X11-only systems don't need it.
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita", "wayland-dlopen"] }
+
 [build-dependencies]
 embed-resource = "3.0.12"

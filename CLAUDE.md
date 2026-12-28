@@ -1,6 +1,6 @@
 # dblazar-rs — project guide for Claude
 
-Desktop SQL IDE (SQL Server + PostgreSQL + SQLite) in Rust + egui 0.37 — the native successor of an
+Desktop SQL IDE (SQL Server + PostgreSQL + SQLite) for Windows and Linux in Rust + egui 0.37 — the native successor of an
 earlier Node/browser prototype (not in this repo). Inspired by
 `storytold/gridcraft` (layering, custom virtual grid, theme tokens, kittest UI tests,
 no-panic/no-unsafe rules). Toolchain pinned in `rust-toolchain.toml` (1.97.1; the default
@@ -13,7 +13,7 @@ crates/core   dblazar-core  pure logic, no I/O: lexer, statement/batch splitting
                           keywords/functions/types, SchemaIndex, completion engine,
                           compact ResultSet (text arena + u32 offsets + null bitmap)
 crates/db     dblazar-db    profiles (connections.json), secrets (Windows Credential
-                          Manager via keyring-core), Session workers: sqlite.rs (rusqlite,
+                          Manager / Linux Secret Service via keyring-core), Session workers: sqlite.rs (rusqlite,
                           bundled), mssql.rs (tiberius on a current-thread tokio runtime) and
                           postgres.rs (own client over postgres-protocol, same runtime)
 crates/ui     dblazar-ui    egui: theme, fonts, editor (+completion popup), grid, tabs,
@@ -21,6 +21,8 @@ crates/ui     dblazar-ui    egui: theme, fonts, editor (+completion popup), grid
 apps/dblazar    DBlazar       the binary: window, icon, graphics config, crash log
                           assets/make_icon.py draws the icon -> dblazar.ico (embedded in the
                           exe by build.rs via embed-resource/rc.exe) + dblazar-256.png (window)
+packaging/linux           build.sh (release build inside ubuntu:22.04), package.sh (.tar.gz + .deb),
+                          smoke-test.sh (window opens under Xvfb), test-keyring.sh
 vendor/tiberius           tiberius 0.13 with DBlazar patches (see vendor/README.md)
 ```
 
@@ -83,7 +85,15 @@ vendor/tiberius           tiberius 0.13 with DBlazar patches (see vendor/README.
   eframe's default backends the app **segfaulted in the Intel UHD driver** while enumerating
   Vulkan adapters (gridcraft documents the same, issue #120). `WGPU_BACKEND`,
   `WGPU_DX12_COMPILER`, `WGPU_POWER_PREF` override. `egui_glow` has no 0.37 release.
-- **Fonts**: Segoe UI / Bahnschrift (HUD) / Cascadia Mono from `C:\Windows\Fonts`, parsed
+- **Linux** — most libraries are `dlopen`ed (X11, Wayland, xkbcommon, EGL, Vulkan), so a missing one
+  fails at start, not at link time: the `.deb`'s `Depends` in `package.sh` is written by hand.
+  OpenSSL is linked dynamically on purpose (the distribution patches it and knows where its CA
+  certificates are). `winit` is a direct dependency only for `wayland-csd-adwaita`: without it
+  a window on GNOME/Wayland has no title bar. Keep `zbus-secret-service-keyring-store` on 1.x
+  while accesskit uses zbus 5. `SecretStore::saved_in` is None when there is no keyring, and
+  the UI then says so instead of offering to save.
+- **Fonts**: Segoe UI / Bahnschrift (HUD) / Cascadia Mono from `C:\Windows\Fonts`; on Linux the
+  first match by file name under the XDG font folders (`fonts.rs`). Each is parsed
   with skrifa first (egui panics on unparseable fonts); egui's `monochrome_emoji_fonts`
   as symbol fallback. Fonts set in `DBlazarApp::new` apply from the next frame, so the first
   frame draws nothing (kittest's strict glyph check caught this).
@@ -109,7 +119,8 @@ vendor/tiberius           tiberius 0.13 with DBlazar patches (see vendor/README.
   `DBLAZAR_LIVE_MSSQL` / `DBLAZAR_LIVE_DB` / `DBLAZAR_LIVE_TABLE`. PostgreSQL tests take a URL in
   `DBLAZAR_LIVE_PG`; `pg_live` needs a throwaway server. `crates/db/tests/proxy` drops or
   freezes connections for them.
-- **GitHub Actions** (`.github/workflows`): CI and tag-triggered releases on `windows-latest`.
+- **GitHub Actions** (`.github/workflows`): CI on Windows and Ubuntu; a `v*` tag builds both and
+  then publishes one release (`workflow_dispatch` = same build, artifacts only).
   Every job has `if: !github.event.repository.private` so a private copy never spends
   metered minutes.
 - **Tabs** are painted, not widgets: each has `widget_info` (`Role::Tab`, its title) so
