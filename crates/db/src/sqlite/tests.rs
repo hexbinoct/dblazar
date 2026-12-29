@@ -185,7 +185,13 @@ fn session_round_trip_on_a_file_database() {
         },
         no_notify(),
     );
-    let wait = |s: &Session| s.recv_timeout(Duration::from_secs(10));
+    // A slow disk (CI) makes the script long enough to report its progress first.
+    let wait = |s: &Session| loop {
+        match s.recv_timeout(Duration::from_secs(10)) {
+            Some(Event::Progress { .. }) => {}
+            e => break e,
+        }
+    };
     assert!(matches!(wait(&s), Some(Event::Connected { .. })));
     let id = s.execute(
         "create table k(v text); insert into k values ('hi'); select v from k;".into(),

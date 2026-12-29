@@ -72,7 +72,7 @@ vendor/tiberius           tiberius 0.13 with DBlazar patches (see vendor/README.
   untouched until the restored one is complete. The servers restore under a temporary name, then
   swap by renaming; SQLite copies in one transaction. Keep it that way: SQL Server's own `WITH
   REPLACE` destroys the old database first. Gotchas: dropping a database whose restore was stopped
-  leaves its files on the server's disk (`delete_files`; `xp_delete_files` needs 2019+). A
+  leaves its files on the server's disk (`delete_files`; `xp_delete_files` works from 2017 on). A
   `pg_dump` archive has no database-level privileges, settings or locale, so replacing carries
   them over (`Traits`), privileges *before* the data. A newer `pg_restore` sets options an older
   server refuses (`HARMLESS`). `after_restore` in the app reconnects the tabs that were thrown out.

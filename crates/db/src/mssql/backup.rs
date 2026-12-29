@@ -524,7 +524,7 @@ impl Server<'_> {
         let mut left = Vec::new();
         for file in std::mem::take(&mut self.files) {
             if self.file_exists(&file).await {
-                // SQL Server 2019 and later
+                // Works from SQL Server 2017 on.
                 let sql = format!("EXEC master.sys.xp_delete_files {}", literal(&file));
                 let _ = self.exec(&sql, "Cleaning up…", None).await;
                 if self.file_exists(&file).await {
